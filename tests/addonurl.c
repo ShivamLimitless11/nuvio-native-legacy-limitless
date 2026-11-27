@@ -259,11 +259,11 @@ int main(void) {
     w = nv_addon_url(u, 30, "https://q.test/cfg?ver=3", "/stream/%s/%s.json", "movie", "tt1");
     conferir("pedido que nao cabe: retorno >= tamanho", w >= 30, 1);
     conferirUrl("pedido que nao cabe sai vazio", u, "");
-    // nv_addon_id: o que nao e pchar vira %XX; ":" e id comum saem iguais
+    // nv_addon_id: encodeURIComponent; caracteres especiais viram %XX
     nv_addon_id(u, sizeof u, "tt0111161:1:2");
-    conferirUrl("id de episodio igual", u, "tt0111161:1:2");
+    conferirUrl("id de episodio codificado", u, "tt0111161%3A1%3A2");
     nv_addon_id(u, sizeof u, "iptv:Canal Um/HD#1?a%\xc3\xa7");
-    conferirUrl("id com espaco, barra, #, ?, % e acento", u, "iptv:Canal%20Um%2FHD%231%3Fa%25%C3%A7");
+    conferirUrl("id com espaco, barra, #, ?, % e acento", u, "iptv%3ACanal%20Um%2FHD%231%3Fa%25%C3%A7");
     conferir("id que nao cabe", nv_addon_id(u, 6, "abc def"), 0); }
 
   // E o pedido de verdade, pelo caminho da busca de fontes.
@@ -277,7 +277,7 @@ int main(void) {
   addons_esquecer();
   conferir("addon stremio:// entra", addons_adicionar("Canal", "stremio://c.test/x/manifest.json"), 1);
   buscar("iptv:Canal Um");
-  conferirUrl("fontes: id codificado, https", pedido, "https://c.test/x/stream/movie/iptv:Canal%20Um.json");
+  conferirUrl("fontes: id codificado, https", pedido, "https://c.test/x/stream/movie/iptv%3ACanal%20Um.json");
 
   printf(falhas ? "addonurl: FALHOU (%d)\n" : "addonurl: ok\n", falhas);
   return falhas ? 1 : 0;

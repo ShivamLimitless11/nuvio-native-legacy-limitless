@@ -120,7 +120,7 @@ static inline int nv_addon_id(char *dst, size_t n, const char *id) {
   size_t k = 0;
   if (!dst || !n) return 0;
   for (; *p; p++) {
-    int livre = isalnum(*p) || (*p && strchr("-._~:@!$&'()*+,;=", *p));
+    int livre = isalnum(*p) || (*p && strchr("-._~@!$&'()*+,;=", *p));
     if (*p >= 0x80) livre = 0;
     if (k + (livre ? 1 : 3) >= n) { dst[0] = 0; return 0; }
     if (livre) dst[k++] = (char)*p;
