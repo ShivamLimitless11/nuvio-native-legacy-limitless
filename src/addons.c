@@ -2722,6 +2722,67 @@ static char *baixarStream(const char *nome, const char *url, int segundos,
   return corpo;
 }
 
+// WGT-compatible fallback: successful empty /stream responses may have sources in /meta.
+static int inlineMetaStreams(const AddonPedido *a, const char *tipo, const char *id,
+                             Uint32 inicio, int prazoS, Stream **saida) {
+  char base[IDCANAL_LONGO_MAX + 1], enc[3 * IDCANAL_LONGO_MAX + 1];
+  char url[NV_ADDON_PEDIDO_MAX];
+  snprintf(base, sizeof base, "%s", id);
+  for (;;) {
+    char *colon = strrchr(base, ':');
+    if (!colon || !colon[1]) break;
+    int digits = 1; for (char *p = colon + 1; *p; p++) if (!isdigit((unsigned char)*p)) digits = 0;
+    int minParts = (base[0] == 't' && base[1] == 't') || isdigit((unsigned char)base[0]) ? 1 : 2;
+    int parts = 1; for (char *p = base; *p; p++) if (*p == ':') parts++;
+    if (!digits || parts <= minParts) break;
+    *colon = 0;
+  }
+  *saida = NULL;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    const char *candidate = attempt ? id : base;
+    if (attempt && !strcmp(id, base)) break;
+    Uint32 elapsed = SDL_GetTicks() - inicio;
+    if (elapsed >= (Uint32)prazoS * 1000u) break;
+    int remain = (int)(((Uint32)prazoS * 1000u - elapsed) / 1000u), status = 0;
+    if (remain <= 0 || !nv_addon_id(enc, sizeof enc, candidate)) break;
+    nv_addon_url(url, sizeof url, a->base, "/meta/%s/%s.json", tipo, enc);
+    char *body = rede_baixar_st(url, remain, NULL, &status);
+    if (!body || status < 200 || status >= 300) { free(body); continue; }
+    const char *m = chaveNaRaiz(body, NULL, "meta");
+    const char *fm = m && *m == '{' ? js_fim(m) : NULL;
+    const char *v = fm ? js_array(m, fm, "videos") : NULL;
+    const char *target = NULL, *ftarget = NULL, *only = NULL, *fonly = NULL;
+    int count = 0;
+    while (v) {
+      const char *fv = js_fim(v); if (!fv) break;
+      if (*v == '{') {
+        char vid[IDCANAL_LONGO_MAX + 1]; count++;
+        if (!only) { only = v; fonly = fv; }
+        if (js_texto_raiz_em(v, fv, "id", vid, sizeof vid) && !strcmp(vid, id)) { target = v; ftarget = fv; break; }
+      }
+      v = js_prox(fv);
+    }
+    if (!target && strcmp(tipo, "series") && count == 1) { target = only; ftarget = fonly; }
+    if (target) {
+      const char *s = chaveNaRaiz(target, ftarget, "streams");
+      const char *fs = s && *s == '[' ? js_fim(s) : NULL;
+      if (fs && fs > s + 1) {
+        size_t n = (size_t)(fs - s + 1); char *json = malloc(n + 13);
+        if (json) {
+          snprintf(json, n + 13, "{\"streams\":%.*s}", (int)n, s);
+          int got = stream_extrair(json, a->nome, saida);
+          free(json); free(body);
+          if (got > 0) return got;
+          free(*saida); *saida = NULL;
+          continue;
+        }
+      }
+    }
+    free(body);
+  }
+  return 0;
+}
+
 // Os ids a mais de UM addon (streamIdsExtras) num fio proprio, ao mesmo tempo
 // que o pedido pelo id do item: um agregador lento (AIOStreams espera os
 // scrapers dele a cada pedido) nao soma os dois tempos, e o que vier pelo id do
@@ -2868,6 +2929,12 @@ static void *fioFontes(void *u) {
     if (c->congelada && corpo && !arrayDeFontesCompleto(corpo)) { free(corpo); corpo = NULL; }
     achados = NULL; n = 0;
     if (corpo) n = stream_extrair(corpo, origem->nome, &achados);
+    if (vod && corpo && semRecurso == 0 && n <= 0 && !consultaCancelada(c)) {
+      Stream *inlineStreams = NULL;
+      int inlineN = inlineMetaStreams(origem, t1, c->id, inicioAddon, prazoS, &inlineStreams);
+      if (inlineN > 0) { free(achados); achados = inlineStreams; n = inlineN; }
+      else free(inlineStreams);
+    }
     // Retry the remaining type names after an empty or failed response.
     //
     // MEDIDO em 18/09 contra o addon de um relato ("canal aparece no guia e nao
