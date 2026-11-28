@@ -798,7 +798,9 @@ static const char *cacheMetadataLanguage(void) {
 // keeps sizeof(CatItem) unchanged. Old shared marks cannot identify a source.
 // Version 9 records metadata language: cached poster URLs are localized too.
 // Version 10 adds exact remote episode identity, even if padding keeps sizeof stable.
-#define CACHE_VERSAO 10
+// Version 11 invalidates IDs cached before long opaque IDs were aliased instead
+// of being silently truncated to CatItem.imdb's 63-byte capacity.
+#define CACHE_VERSAO 11
 // Mesmo cabecalho, itens CODIFICADOS (zeros em corrida). Um CatItem tem ~16 KB
 // e quase tudo e zero (buffers de URL dimensionados para o pior caso): 1600
 // titulos eram 25,6 MB gravados na MEMFS dentro da trava do sistema de arquivos

@@ -33,6 +33,7 @@
 #include "artereserva.h"
 #include "artefontes.h"
 #include "idbase.h"
+#include "idcanal.h"
 #include "cwfrente.h"
 #include "servidores.h"
 #include "descdebounce.h"
@@ -1399,8 +1400,14 @@ static int deMeta(const char *ini, const char *fim, const char *tipo, CatItem *d
 
   // Preserve the catalog identity used for streams and saved progress (#524).
   // Provider mappings (including nested imdb_id fields) are not that identity.
-  if (!js_texto_raiz_em(ini, fim, "id", d->imdb, sizeof d->imdb) || !d->imdb[0])
-    js_texto_raiz_em(ini, fim, "imdb_id", d->imdb, sizeof d->imdb);
+  // Stremio addons may use a full URL as an opaque ID (Toonstream does); keep
+  // long IDs in the session alias table instead of silently cutting them to
+  // CatItem.imdb's 63-byte limit. addons.c expands the alias at request time.
+  { char idLongo[IDCANAL_LONGO_MAX + 1];
+    int temId = js_texto_raiz_em(ini, fim, "id", idLongo, sizeof idLongo) && idLongo[0];
+    if (!temId) temId = js_texto_raiz_em(ini, fim, "imdb_id", idLongo, sizeof idLongo) && idLongo[0];
+    if (temId && !idcanal_curto(idLongo, d->imdb, sizeof d->imdb)) d->imdb[0] = 0;
+  }
   snprintf(d->tipo, sizeof d->tipo, "%s", tipo);
   // O TIPO DO PROPRIO ITEM VENCE O DO CATALOGO. Catalogo de anime do
   // AIOMetadata declara `type: "anime"` (simkl.trending.anime, mal.*), e o app
@@ -6236,10 +6243,12 @@ static void metaNegLimpar(void) {
 // `prazo` em segundos: o texto localizado espera 15; a ficha do catalogo 8, para
 // um addon lento nao segurar a pagina.
 static char *metaDoAddonT(int i, const char *tipo, const char *id, int prazo) {
-  char url[NV_ADDON_PEDIDO_MAX], chave[96], idUrl[768], *c;
+  char url[NV_ADDON_PEDIDO_MAX], chave[1200], idUrl[3 * IDCANAL_LONGO_MAX + 1];
+  char idLongo[IDCANAL_LONGO_MAX + 1], *c;
   const char *base;
   unsigned h;
   if (!addons_ativo(i) || !addons_sondado(i) || !addons_fornece(i, ADD_META)) return NULL;
+  id = idcanal_longo(id, idLongo, sizeof idLongo);
   if (!nv_addon_id(idUrl, sizeof idUrl, id) || !idUrl[0]) return NULL;
   base = addons_base(i);
   if (!base || !base[0] || strstr(base, "cinemeta")) return NULL;
@@ -7558,7 +7567,11 @@ static int parsearEpisodios(const char *corpo, CatEp *eps, int max) {
       // O id do video (cat_id_stream): e ele que se manda aos addons de fonte
       // quando o titulo nao e do IMDb. Addon que usa "title" no lugar de "name"
       // (o Kitsu) tambem tem o nome lido.
-      js_texto_raiz_em(p, f, "id", e->vid, sizeof e->vid);
+      { char idVideo[IDCANAL_LONGO_MAX + 1];
+        if (js_texto_raiz_em(p, f, "id", idVideo, sizeof idVideo) &&
+            !idcanal_curto(idVideo, e->vid, sizeof e->vid))
+          e->vid[0] = 0;
+      }
       if (!e->nome[0]) js_texto(p, f, "title", e->nome, sizeof e->nome);
       js_texto(p, f, "overview", e->sinopse, sizeof e->sinopse);
       if (!e->sinopse[0]) js_texto(p, f, "description", e->sinopse, sizeof e->sinopse);

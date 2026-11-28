@@ -789,6 +789,32 @@ int main(void) {
     assert(!desc_meta_tem_temporadas("{\"videos\":[{\"season\":0}]}"));
     assert(desc_meta_n_episodios("{\"videos\":[{\"season\":0}]}") == 0);
   }
+  {
+    char longId[160], titleId[160], json[512], metaJson[512], streamId[64];
+    char restored[IDCANAL_LONGO_MAX + 1];
+    CatEp epLong[1]; CatItem title = {0}, parsedTitle = {0};
+    memset(longId, 'a', sizeof longId - 1); longId[sizeof longId - 1] = 0;
+    memcpy(longId, "cnc:", 4);
+    memset(titleId, 'b', sizeof titleId - 1); titleId[sizeof titleId - 1] = 0;
+    memcpy(titleId, "https://", 8);
+    snprintf(json, sizeof json,
+      "{\"videos\":[{\"season\":1,\"episode\":1,\"id\":\"%s\"}]}", longId);
+    assert(parsearEpisodios(json, epLong, 1) == 1);
+    assert(!strncmp(epLong[0].vid, "~c:", 3));
+    assert(!strcmp(idcanal_longo(epLong[0].vid, restored, sizeof restored), longId));
+    snprintf(metaJson, sizeof metaJson,
+      "{\"id\":\"%s\",\"name\":\"Toonstream test\","
+      "\"poster\":\"https://fixture.invalid/poster.jpg\",\"type\":\"series\"}", titleId);
+    assert(deMeta(metaJson, NULL, "series", &parsedTitle));
+    assert(!strncmp(parsedTitle.imdb, "~c:", 3));
+    assert(!strcmp(idcanal_longo(parsedTitle.imdb, restored, sizeof restored), titleId));
+    snprintf(title.imdb, sizeof title.imdb, "cnc:ben10");
+    strcpy(title.tipo, "series");
+    cat_definir_tudo(&title, 1, NULL, 0);
+    cat_definir_episodios(0, epLong, 1);
+    assert(cat_id_stream(0, 1, 1, streamId, sizeof streamId));
+    assert(!strcmp(streamId, epLong[0].vid));
+  }
   puts("ok  #556: especiais preservam temporada, IDs e abas nao sequenciais");
   return 0;
 }
