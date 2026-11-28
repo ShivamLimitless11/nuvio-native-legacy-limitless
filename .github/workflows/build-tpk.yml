@@ -49,6 +49,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # tools/env.sh reads local.properties; job env alone does not populate it.
+      - name: Prepare Nuvio server configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${NUVIO_SUPABASE_URL:?Missing repository variable NUVIO_SUPABASE_URL}"
+          : "${NUVIO_SUPABASE_ANON_KEY:?Missing repository secret NUVIO_SUPABASE_ANON_KEY}"
+          : "${TV_LOGIN_WEB_BASE_URL:?Missing repository variable TV_LOGIN_WEB_BASE_URL}"
+          umask 077
+          {
+            printf 'NUVIO_SUPABASE_URL=%s\n' "$NUVIO_SUPABASE_URL"
+            printf 'NUVIO_SUPABASE_ANON_KEY=%s\n' "$NUVIO_SUPABASE_ANON_KEY"
+            printf 'TV_LOGIN_WEB_BASE_URL=%s\n' "$TV_LOGIN_WEB_BASE_URL"
+          } > local.properties
+          bash tools/env.sh --require-core >/dev/null
+
       # tools/tpk.sh compiles libnuvio.so inside a linux/arm/v5 container.
       - name: Enable ARM emulation for Docker
         uses: docker/setup-qemu-action@v3
