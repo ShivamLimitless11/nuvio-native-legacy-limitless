@@ -29,7 +29,7 @@
 # Primeira vez: dependencias estaticas (SDL2 com video dummy, SDL2_image com
 # stb, SDL2_ttf com freetype embutido) em ~/.cache/nuvio-tpk/prefix, feitas por
 # tools/tpk/deps.sh na imagem tools/tpk/Dockerfile.
-set -euo pipefail
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"; set -euo pipefail
 # Emulator-only build; keep every command in the default ARM path unchanged.
 if [ "${NUVIO_TPK_ARCH:-}" = x86_64 ]; then
   exec bash "$(dirname "$0")/tpk/x64.sh"
