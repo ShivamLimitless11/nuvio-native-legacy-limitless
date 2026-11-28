@@ -78,6 +78,17 @@ int main(void) {
   pthread_join(fio, NULL); fioVivo = 0;
   assert(nResultado == 1);
   free(resultado); resultado = NULL; nResultado = 0;
-  assert(calls == 3);
-  puts("PASS custom video IDs and long channel aliases reach their stream resource");
+
+  // Long custom VOD episode IDs use the same compact alias in CatEp.vid; the
+  // production stream worker must restore the full ID before encoding it.
+  strcpy(addon[0].streamTipos, "|series|");
+  snprintf(expected, sizeof expected, "https://fixture.invalid/stream/series/%s.json", longId);
+  addons_definir_origem(addon[0].base);
+  addons_buscar(alias, "series");
+  assert(fioVivo);
+  pthread_join(fio, NULL); fioVivo = 0;
+  assert(nResultado == 1);
+  free(resultado); resultado = NULL; nResultado = 0;
+  assert(calls == 4);
+  puts("PASS custom video IDs and long channel/VOD aliases reach their stream resource");
 }
