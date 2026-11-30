@@ -12,16 +12,26 @@ set -e
 
 REQUIRE_CORE=0
 ALLOW_UNCONFIGURED=0
-case "${1:-}" in
-  "") ;;
-  --require-core) REQUIRE_CORE=1 ;;
-  --allow-unconfigured) ALLOW_UNCONFIGURED=1 ;;
-  --env-file) ;;
-  *)
-    echo "env.sh: opcao desconhecida: $1" >&2
-    exit 2
-    ;;
-esac
+ENV_FILE=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --require-core) REQUIRE_CORE=1; shift ;;
+    --allow-unconfigured) ALLOW_UNCONFIGURED=1; shift ;;
+    --env-file)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "env.sh --env-file precisa do caminho" >&2; exit 2; }
+      ENV_FILE="$2"
+      shift 2
+      ;;
+    *)
+      echo "env.sh: opcao desconhecida: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+if [ "$REQUIRE_CORE" -eq 1 ] && [ "$ALLOW_UNCONFIGURED" -eq 1 ]; then
+  echo "env.sh: --require-core e --allow-unconfigured sao incompativeis" >&2
+  exit 2
+fi
 
 LOCAL_PROP="$(cd "$(dirname "$0")/.." && pwd)/local.properties"
 if [ -f "$LOCAL_PROP" ]; then
@@ -35,9 +45,9 @@ valor() {
   sed -n "s/^$1=//p" "$PROP" | head -1 | tr -d '\r'
 }
 
-URL=$(valor NUVIO_SUPABASE_URL)
-KEY=$(valor NUVIO_SUPABASE_ANON_KEY)
-TVB=$(valor TV_LOGIN_WEB_BASE_URL)
+URL="${NUVIO_SUPABASE_URL:-$(valor NUVIO_SUPABASE_URL)}"
+KEY="${NUVIO_SUPABASE_ANON_KEY:-$(valor NUVIO_SUPABASE_ANON_KEY)}"
+TVB="${TV_LOGIN_WEB_BASE_URL:-$(valor TV_LOGIN_WEB_BASE_URL)}"
 TRK=$(valor TRAKT_CLIENT_ID)
 TRS=$(valor TRAKT_CLIENT_SECRET)
 SMK=$(valor SIMKL_CLIENT_ID)
@@ -103,8 +113,7 @@ fi
 # linha de comando exigiria aspas dentro de aspas dentro de `sh -c`, e o erro
 # ali e mudo — o compilador recebe a macro vazia e o app sai SEM LOGIN, que foi
 # exatamente o que aconteceu no primeiro deploy para a TV.
-if [ "$1" = "--env-file" ]; then
-  [ -n "$2" ] || { echo "env.sh --env-file precisa do caminho" >&2; exit 2; }
+if [ -n "$ENV_FILE" ]; then
   {
     printf 'NV_SUPABASE_URL=%s\n' "$URL"
     printf 'NV_SUPABASE_ANON_KEY=%s\n' "$KEY"
@@ -118,8 +127,8 @@ if [ "$1" = "--env-file" ]; then
     printf 'NV_REC_URL=%s\n' "$REC"
     printf 'NV_DISCORD_CLIENT_ID=%s\n' "$DSC"
     printf 'NV_VERSAO=%s\n' "$VER"
-  } > "$2"
-  chmod 600 "$2"
+  } > "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
   exit 0
 fi
 

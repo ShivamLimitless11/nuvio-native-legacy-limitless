@@ -29,6 +29,11 @@
 # Primeira vez: dependencias estaticas (SDL2 com video dummy, SDL2_image com
 # stb, SDL2_ttf com freetype embutido) em ~/.cache/nuvio-tpk/prefix, feitas por
 # tools/tpk/deps.sh na imagem tools/tpk/Dockerfile.
+# Some callers invoke this script with `sh` despite its Bash-only syntax. Re-run
+# under Bash before using options such as `pipefail` or arrays.
+if [ -z "${BASH_VERSION:-}" ]; then
+  exec bash "$0" "$@"
+fi
 set -euo pipefail
 # Emulator-only build; keep every command in the default ARM path unchanged.
 if [ "${NUVIO_TPK_ARCH:-}" = x86_64 ]; then
@@ -40,6 +45,12 @@ RAIZ="$PWD"
 CACHE="${NUVIO_TPK_CACHE:-$HOME/.cache/nuvio-tpk}"
 SAIDA="build/tpk"
 mkdir -p "$SAIDA" "$CACHE"
+# A TPK sem backend instala e só revela o erro na tela de login da TV.
+# Validar e congelar as chaves antes de baixar dependências ou compilar; o
+# arquivo temporário tem permissão 600 e é apagado ao sair.
+ENVF=$(mktemp "${TMPDIR:-/tmp}/nuvio-tpk-env.XXXXXXXX")
+trap 'rm -f "$ENVF"' EXIT
+tools/env.sh --require-core --env-file "$ENVF"
 # WHICH PACKAGES TO BUILD. Default is all four, as it always was. `NV_TPK_PACOTES`
 # exists for the Tizen 4/5 target, which is the one being built right now:
 #
@@ -134,8 +145,6 @@ if [ "${NV_TPK_SEM_DTS:-}" != 1 ]; then
 fi
 
 echo "[1/3] libnuvio.so (ARMv7 softfp, glibc <= 2.28)"
-ENVF=$(mktemp "${TMPDIR:-/tmp}/nuvio-tpk-env.XXXXXXXX"); trap 'rm -f "$ENVF"' EXIT
-tools/env.sh --env-file "$ENVF"
 # Motor P2P (<raiz>/tpk de tools/p2p-motor/build-tpk.sh, achada por tools/p2p-motor/pasta.sh): liga o motor P2P
 # embutido (src/p2pmotor.h) SO na libnuvio.so dos hosts 6+, por dlopen
 # (-DNV_P2P_MOTOR_DLOPEN: sem NEEDED, a auto-atualizacao de uma libnuvio.so

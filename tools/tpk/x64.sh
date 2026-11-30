@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.." && source tools/ctr.sh
 RAIZ="$PWD"
+ENVF=$(mktemp "${TMPDIR:-/tmp}/nuvio-tpk-x64-env.XXXXXXXX")
+trap 'rm -f "$ENVF"' EXIT
+tools/env.sh --require-core --env-file "$ENVF"
 CACHE="${NUVIO_TPK_CACHE:-$HOME/.cache/nuvio-tpk}/x86_64"
 SAIDA="$RAIZ/build/tpk-x64"
 mkdir -p "$SAIDA" "$CACHE"
@@ -33,9 +36,6 @@ if [ ! -f "$CACHE/prefix/lib/libSDL2.a" ] || [ ! -f "$CACHE/prefix/lib/libSDL2_t
 fi
 
 echo "[1/3] libnuvio.so (x86_64, glibc <= 2.28)"
-ENVF=$(mktemp "${TMPDIR:-/tmp}/nuvio-tpk-x64-env.XXXXXXXX")
-trap 'rm -f "$ENVF"' EXIT
-tools/env.sh --env-file "$ENVF"
 ctr_run --rm --platform linux/amd64 --env-file "$ENVF" \
   -e NUVIO_BUILD_JOBS="${NUVIO_BUILD_JOBS:-6}" \
   -e NUVIO_SDK_ID="$(ctr_image_inspect nuvio-tpk-sdk-x64):$CACHE" \
