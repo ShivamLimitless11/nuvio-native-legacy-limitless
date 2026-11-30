@@ -2722,6 +2722,112 @@ static char *baixarStream(const char *nome, const char *url, int segundos,
   return corpo;
 }
 
+// Match the official WGT fallback: a successful /stream response with an
+// empty streams array may still have streams embedded in /meta videos[].
+// Try the content-level meta ID first (episode IDs lose their numeric suffix),
+// then the exact clicked ID. Never run this after an HTTP/transport failure.
+static int inlineMetaStreams(const AddonPedido *a, const char *tipo, const char *id,
+                            Uint32 inicio, int prazoS, Stream **saida) {
+  char raw[IDCANAL_LONGO_MAX + 1], base[IDCANAL_LONGO_MAX + 1];
+  char candidatos[2][IDCANAL_LONGO_MAX + 1];
+  int nCandidatos = 0;
+  *saida = NULL;
+  if (!a || !tipo || !id || !id[0] ||
+      snprintf(raw, sizeof raw, "%s", id) >= (int)sizeof raw) return 0;
+  snprintf(base, sizeof base, "%s", raw);
+
+  // Same content-level ID rule as streamRepository.buildContentLevelMetaId.
+  {
+    size_t len = strlen(raw), corte = len, primeiro = strcspn(raw, ":");
+    int partes = 1, finais = 0, minimo = 2, numerico = 1;
+    for (size_t k = 0; k < len; k++) if (raw[k] == ':') partes++;
+    if (primeiro >= 2 && !strncasecmp(raw, "tt", 2)) minimo = 1;
+    for (size_t k = 0; k < (primeiro < len ? primeiro : len); k++)
+      if (!isdigit((unsigned char)raw[k])) numerico = 0;
+    if (numerico && primeiro > 0) minimo = 1;
+    while (corte > 0) {
+      size_t ini = corte;
+      int soDigitos = 1;
+      while (ini > 0 && raw[ini - 1] != ':') ini--;
+      if (ini == corte) break;
+      for (size_t k = ini; k < corte; k++)
+        if (!isdigit((unsigned char)raw[k])) soDigitos = 0;
+      if (!soDigitos || ini == 0) break;
+      finais++;
+      corte = ini - 1;
+    }
+    if (partes - finais < minimo) finais = partes - minimo;
+    if (finais > 0) {
+      corte = len;
+      while (finais-- > 0) {
+        while (corte > 0 && raw[corte - 1] != ':') corte--;
+        if (!corte) break;
+        corte--;
+      }
+      if (corte < sizeof base) { memcpy(base, raw, corte); base[corte] = 0; }
+    }
+  }
+  if (base[0]) snprintf(candidatos[nCandidatos++], sizeof candidatos[0], "%s", base);
+  if (raw[0] && (nCandidatos == 0 || strcmp(raw, candidatos[0])))
+    snprintf(candidatos[nCandidatos++], sizeof candidatos[0], "%s", raw);
+
+  for (int ci = 0; ci < nCandidatos; ci++) {
+    char idUrl[3 * IDCANAL_LONGO_MAX + 1], url[NV_ADDON_PEDIDO_MAX];
+    Uint32 gasto = SDL_GetTicks() - inicio;
+    int restante;
+    if (gasto >= (Uint32)prazoS * 1000u) break;
+    restante = (int)(((Uint32)prazoS * 1000u - gasto) / 1000u);
+    if (restante <= 0 || !nv_addon_id(idUrl, sizeof idUrl, candidatos[ci])) break;
+    if (!nv_addon_pedido_coube(a->nome,
+          nv_addon_url(url, sizeof url, a->base, "/meta/%s/%s.json", tipo, idUrl), sizeof url)) continue;
+    int status = 0;
+    char *corpo = rede_baixar_st(url, restante, NULL, &status);
+    printf("[addons] %s: inline meta HTTP %d\n", a->nome, status);
+    if (!corpo || status < 200 || status >= 300) { free(corpo); continue; }
+
+    const char *meta = chaveNaRaiz(corpo, NULL, "meta");
+    const char *fimMeta = meta && *meta == '{' ? js_fim(meta) : NULL;
+    const char *videos = fimMeta ? js_array(meta, fimMeta, "videos") : NULL;
+    const char *primeiroVideo = NULL, *fimPrimeiro = NULL, *videoAlvo = NULL, *fimAlvo = NULL;
+    int quantidade = 0;
+    const char *v = videos;
+    while (v) {
+      const char *fv = js_fim(v);
+      char videoId[IDCANAL_LONGO_MAX + 1];
+      if (!fv) break;
+      if (*v == '{') {
+        quantidade++;
+        if (!primeiroVideo) { primeiroVideo = v; fimPrimeiro = fv; }
+        if (js_texto_raiz_em(v, fv, "id", videoId, sizeof videoId) && !strcmp(videoId, id)) {
+          videoAlvo = v; fimAlvo = fv; break;
+        }
+      }
+      v = js_prox(fv);
+    }
+    if (!videoAlvo && strcmp(tipo, "series") && quantidade == 1) {
+      videoAlvo = primeiroVideo; fimAlvo = fimPrimeiro;
+    }
+    if (videoAlvo) {
+      const char *streams = chaveNaRaiz(videoAlvo, fimAlvo, "streams");
+      const char *fimStreams = streams && *streams == '[' ? js_fim(streams) : NULL;
+      if (fimStreams && fimStreams > streams + 1) {
+        size_t len = (size_t)(fimStreams - streams + 1);
+        char *json = malloc(len + 13);
+        if (json) {
+          snprintf(json, len + 13, "{\"streams\":%.*s}", (int)len, streams);
+          int n = stream_extrair(json, a->nome, saida);
+          free(json); free(corpo);
+          if (n > 0) return n;
+          free(*saida); *saida = NULL;
+          continue;
+        }
+      }
+    }
+    free(corpo);
+  }
+  return 0;
+}
+
 // Os ids a mais de UM addon (streamIdsExtras) num fio proprio, ao mesmo tempo
 // que o pedido pelo id do item: um agregador lento (AIOStreams espera os
 // scrapers dele a cada pedido) nao soma os dois tempos, e o que vier pelo id do
@@ -2942,6 +3048,19 @@ static void *fioFontes(void *u) {
       { int novos = idsExtrasJuntar(&ex, &achados, &n);
         if (novos > 0) printf("[addons] %s: +%d fontes pelos ids do mesmo titulo\n", origem->nome, novos); }
       if (!corpo && ex.respondeu) corpo = strdup("{\"streams\":[]}");
+    }
+    // A successful empty VOD stream response can still have playable streams
+    // attached to its metadata video. HTTP/transport failures never reach this.
+    if (vod && corpo && semRecurso == 0 && n <= 0 && !consultaCancelada(c)) {
+      Stream *inlineStreams = NULL;
+      char idMeta[IDCANAL_LONGO_MAX + 1], longoMeta[IDCANAL_LONGO_MAX + 1];
+      const char *idPedido = idcanal_longo(primario, longoMeta, sizeof longoMeta);
+      snprintf(idMeta, sizeof idMeta, "%s", idPedido);
+      int inlineN = inlineMetaStreams(origem, t1, idMeta, inicioAddon, prazoS, &inlineStreams);
+      if (inlineN > 0) {
+        free(achados); achados = inlineStreams; n = inlineN;
+        printf("[addons] %s: %d fontes via inline meta\n", origem->nome, n);
+      } else free(inlineStreams);
     }
     // 200 SEM o array "streams" de um addon de canais cujo manifesto so
     // declara conteudo ao vivo (capPresumida + soVivo — ver
